@@ -1,0 +1,107 @@
+# Decision log
+
+Chronological record of decisions made on this project and why. Newest
+entries at the bottom. See `flow.md` for what the pipeline looks like
+right now; this file is for *why* it got that way, plus what was
+considered and deliberately not done.
+
+---
+
+**Move the XGBoost track to its own branch.**
+Two separate model tracks (per-phase XGBoost classifiers/regressors, and
+the PINN/MTL neural network) were living in the same directory tree.
+Split into a dedicated `xgboost` branch; `main` keeps the PINN/MTL track
+only, so neither clutters the other's history or files.
+
+---
+
+**Audit the raw data and the existing ANN_PINN.ipynb pipeline before
+changing anything.**
+Found in the raw data: 3 exact duplicate rows, 25 conflicting
+alloy/diameter records that disagree by 1-10°C (a real noise floor from
+however the source CCT diagrams were digitized — no model can beat this),
+sentinel zeros ("phase absent") mixed into otherwise-continuous
+temperature columns, `AI` (aluminium) zero in 98% of rows, `Bar diameter
+(air)` and `log_cooling` perfectly redundant (Spearman = -1.0 exactly).
+Found in the pipeline: the train/test split was a random row split, which
+leaks information because each alloy has 14 rows (one per bar diameter) —
+some of an alloy's rows end up in "test" while its siblings are in
+"train," so the model partly memorizes rather than generalizes. Also
+found: the y-scaler is fit across sentinel-zero rows (inflates std 2-8x),
+and the physics-loss penalty checks start>finish in *scaled* temperature
+space, where that ordering doesn't reliably hold even for correct rows
+(measured 30-60% of genuinely-correct rows "fail" the penalty).
+Full writeup: `reports/CCT_Data_Model_Audit.html`.
+
+---
+
+**Deep-verify the physics in the raw data before trusting it further.**
+Composition-only formulas (Andrews Ms, Steven-Haynes Bs) don't match the
+raw data well, and Ms swings by up to 160°C for the *same* alloy across
+cooling rates — looked like a possible data error. Decomposed it: the
+swing is explained by real carbon-partitioning physics (when ferrite/
+pearlite form first, they enrich the remaining austenite in carbon, which
+correctly lowers its Ms/Bs). OLS decomposition confirmed prior-phase
+presence explains more of the residual (R²=0.47) than cooling rate alone
+(R²=0.35). Conclusion: the dataset reflects real continuous-cooling
+metallurgy, not synthesized from a simplistic formula — trust it.
+
+---
+
+**Reorganize the project structure.**
+Ten+ overlapping Excel/CSV data variants (`Data/`, `Data/old/`, `Data2/`),
+three near-duplicate notebooks, and scattered model-output files made it
+unclear what the source of truth was. Consolidated to one canonical raw
+file (`data/raw/cct_data.xlsx`) and a `src/` package replacing the
+copy-pasted notebook logic. Everything superseded was *moved* to
+`data/archive/` or `notebooks/`, not deleted — none of it was ever
+git-tracked (the old `.gitignore` already excluded `Data/`, `*.csv`,
+`*.xlsx`), so deleting it would have been unrecoverable. Full rationale in
+`README.md`.
+
+---
+
+**Adopt fix #1 (drop dead/redundant features) and fix #2 (bigger
+network), measured in isolation.**
+Rather than bundling every known issue into one change, these two were
+implemented and measured alone, on the honest alloy-grouped split, with
+everything else (target scaling, physics-loss behavior) left exactly as
+the original pipeline had it. Result: MAE 25.41°C → 24.40°C (-4%), F1
+0.910 → 0.913 (`reports/experiment_results.json`). Decision: keep both in
+the `improved` config. The y-scaler-on-zeros and physics-loss-space
+issues found in the audit are real bugs but were deliberately *not* fixed
+here, so this comparison isolates just these two changes and doesn't get
+credit for fixing something else at the same time.
+
+---
+
+**Researched further improvement ideas; not yet implemented.**
+Looked at published approaches for this exact problem (physics-informed
+CCT modeling, TabPFN/TabM for small tabular data, MMoE/PLE for uneven
+multi-task heads). Two ideas were prototyped ad hoc (not in `src/` yet)
+and looked promising in a scratch experiment:
+  - **Metallurgical-prior features**: add the classical formulas (Andrews
+    Ms, Steven-Haynes Bs, Andrews Ae3, Grossmann ideal critical diameter,
+    carbon equivalent) as extra *input* columns, rather than as a loss
+    constraint. Loss-constraint version was nearly inert (see above);
+    feature version measurably helped in the scratch test.
+  - **5-seed ensembling**: train the same config 5 times with different
+    random seeds, average the predictions. Standard variance-reduction,
+    no new data required.
+Status: paused mid-implementation once (to write this log and `flow.md`
+first), then resumed and merged. `add_metallurgical_priors()` lives in
+`src/data.py` (verified the dataset's temperatures are in Celsius before
+adding it -- the formulas' constants are also Celsius-based, so they line
+up directly, no conversion needed). `fit_ensemble()` / `predict_ensemble()`
+live in `src/train.py`. A third `run_experiment.py` config combines both
+on top of the #1+#2 changes above.
+
+Measured on the same honest alloy-grouped CV: MAE 25.41°C → 22.79°C
+(-10.3%), F1 0.910 → 0.915, AUC 0.972 → 0.974 — both classification and
+regression improved together, not a regression/classification trade-off.
+This confirms the earlier ad hoc scratch-test finding, now measured in the
+organized codebase. Note this whole training pipeline runs on CPU only
+(the installed PyTorch build has no CUDA support, and the laptop's GPU
+was never actually exercised) -- not a bottleneck at this model's size
+(a few thousand parameters), so not something to fix unless a much larger
+model is tried later.

@@ -90,6 +90,23 @@ def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epo
     return model
 
 
+def fit_ensemble(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=157, seeds=(1, 2, 3, 4, 5)):
+    """Train the same config from several random initializations. Neural
+    net training is stochastic (random init + shuffle order), so any one
+    run lands in a slightly different, similarly-good spot; averaging
+    several such runs smooths that out. Costs len(seeds)x the training
+    time, no new data required."""
+    return [
+        fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=epochs, seed=s)
+        for s in seeds
+    ]
+
+
+def predict_ensemble(models, X):
+    probas, temps = zip(*(m.predict_numpy(X) for m in models))
+    return np.mean(probas, axis=0), np.mean(temps, axis=0)
+
+
 def best_thresholds(y_true_phase, proba):
     thresholds = []
     for i in range(y_true_phase.shape[1]):
@@ -131,10 +148,11 @@ def evaluate(y_phase_true, proba, y_temp_true_celsius, temps_pred_scaled, mean, 
     }
 
 
-def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5):
+def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, seeds=(42,)):
     """Alloy-grouped K-fold CV. Returns the out-of-fold metrics -- the
     honest estimate of how the model performs on alloys it has never
-    seen, which is the real deployment scenario."""
+    seen, which is the real deployment scenario. Pass more than one seed
+    to average an ensemble within each fold (see fit_ensemble)."""
     from .data import group_kfold, to_arrays
 
     X, y_phase, y_temp, groups = to_arrays(df, feature_cols)
@@ -146,8 +164,13 @@ def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5):
         Xa, Xb = transform_features(X[train_idx], X[val_idx], feature_cols)
         y_temp_train_scaled, _, mean, scale = scale_targets(y_temp[train_idx], y_temp[val_idx])
 
-        model = fit_model(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs)
-        proba, temps = model.predict_numpy(Xb)
+        if len(seeds) == 1:
+            model = fit_model(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs, seed=seeds[0])
+            proba, temps = model.predict_numpy(Xb)
+        else:
+            models = fit_ensemble(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs, seeds=seeds)
+            proba, temps = predict_ensemble(models, Xb)
+
         oof_proba[val_idx] = proba
         oof_temps[val_idx] = temps
 

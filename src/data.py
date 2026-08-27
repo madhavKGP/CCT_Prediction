@@ -35,6 +35,15 @@ PROCESS = ["Austenised at", "Bar diameter (air)", "log_cooling"]
 FEATURES_ORIGINAL = COMPOSITION + PROCESS
 FEATURES_CLEAN = [f for f in FEATURES_ORIGINAL if f not in ("Bar diameter (air)", "AI", "P", "S")]
 
+# Classical composition-only metallurgy formulas (all Celsius-based, matching
+# this dataset's units -- verified against Austenised-at / Ms ranges, see
+# decision.md), added as extra INPUT features rather than as a loss
+# constraint. The loss-constraint version was tested and found nearly inert
+# (see model.py / README); giving the model the formulas' own estimates as
+# features measurably helped in an earlier scratch test.
+PRIOR_FEATURES = ["Ms_andrews", "Bs_steven_haynes", "Ae3_andrews", "log_DI_grossmann", "carbon_equivalent"]
+FEATURES_CLEAN_PLUS_PRIORS = FEATURES_CLEAN + PRIOR_FEATURES
+
 PHASE_COLS = ["has_f", "has_p", "has_b", "has_m"]
 TEMP_COLS = ["Fs", "Ff", "Ps", "Pf", "Bs", "Bf", "Ms", "Mf"]
 PHASE_TEMP_PAIRS = [(0, 1), (2, 3), (4, 5), (6, 7)]  # indices into TEMP_COLS
@@ -46,6 +55,25 @@ def load_raw(path: Path = RAW_PATH) -> pd.DataFrame:
     df = pd.read_excel(path)
     df = df.drop_duplicates().reset_index(drop=True)
     df["alloy"] = df.groupby(COMPOSITION + ["Austenised at"]).ngroup()
+    return df
+
+
+def add_metallurgical_priors(df: pd.DataFrame) -> pd.DataFrame:
+    """Andrews (1965) Ms, Steven & Haynes (1956) Bs, Andrews Ae3, Grossmann
+    ideal critical diameter, and carbon equivalent -- all composition-only,
+    no ML involved, all Celsius. Returns a copy with the new columns added;
+    call explicitly (not part of load_raw) so it's opt-in per feature set."""
+    df = df.copy()
+    C = df["C"].clip(lower=0)
+    Si, Mn, Cr, Mo, Ni = df["Si"], df["Mn"], df["Cr"], df["Mo"], df["Ni"]
+
+    df["Ms_andrews"] = 539 - 423 * C - 30.4 * Mn - 17.7 * Ni - 12.1 * Cr - 7.5 * Mo
+    df["Bs_steven_haynes"] = 830 - 270 * C - 90 * Mn - 37 * Ni - 70 * Cr - 83 * Mo
+    df["Ae3_andrews"] = 912 - 203 * np.sqrt(C) - 15.2 * Ni + 44.7 * Si + 31.5 * Mo
+    df["log_DI_grossmann"] = np.log1p(
+        C.clip(lower=1e-6) * (1 + 0.64 * Si) * (1 + 4.1 * Mn) * (1 + 2.33 * Cr) * (1 + 3.14 * Mo) * (1 + 0.52 * Ni)
+    )
+    df["carbon_equivalent"] = C + Mn / 6 + (Cr + Mo) / 5 + Ni / 15
     return df
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import torch
 
-from src.data import FEATURES_CLEAN, FEATURES_ORIGINAL, load_raw
+from src.data import FEATURES_CLEAN, FEATURES_CLEAN_PLUS_PRIORS, FEATURES_ORIGINAL, add_metallurgical_priors, load_raw
 from src.train import run_group_cv
 
 # A network this small is dominated by per-batch Python/dispatch overhead,
@@ -27,11 +27,15 @@ CONFIGS = {
     "improved (clean features, 128-64 network)": dict(
         feature_cols=FEATURES_CLEAN, hidden1=128, hidden2=64
     ),
+    "+ metallurgical priors + 5-seed ensemble": dict(
+        feature_cols=FEATURES_CLEAN_PLUS_PRIORS, hidden1=128, hidden2=64, seeds=(1, 2, 3, 4, 5)
+    ),
 }
 
 
 def main():
     df = load_raw()
+    df = add_metallurgical_priors(df)  # harmless to compute even for configs that don't use them
     print(f"Loaded {len(df)} rows, {df['alloy'].nunique()} unique alloys.\n")
 
     results = {}
@@ -48,13 +52,16 @@ def main():
         )
 
     names = list(results)
-    mae_before, mae_after = results[names[0]]["mae_celsius"], results[names[1]]["mae_celsius"]
-    f1_before, f1_after = results[names[0]]["f1"], results[names[1]]["f1"]
-    print(
-        f"\nNet change: MAE {mae_before:.2f}C -> {mae_after:.2f}C "
-        f"({100 * (mae_after - mae_before) / mae_before:+.1f}%), "
-        f"F1 {f1_before:.3f} -> {f1_after:.3f}"
-    )
+    base = results[names[0]]
+    print()
+    for name in names[1:]:
+        r = results[name]
+        print(
+            f"vs baseline -- {name:<45s} "
+            f"MAE {base['mae_celsius']:.2f}C -> {r['mae_celsius']:.2f}C "
+            f"({100 * (r['mae_celsius'] - base['mae_celsius']) / base['mae_celsius']:+.1f}%), "
+            f"F1 {base['f1']:.3f} -> {r['f1']:.3f}"
+        )
 
     out_path = Path("reports") / "experiment_results.json"
     out_path.write_text(json.dumps(results, indent=2))

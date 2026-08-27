@@ -4,13 +4,20 @@
     "auc": 0.9715146909569138,
     "mae_celsius": 25.412735070791864,
     "rmse_celsius": 35.16997152310707,
-    "seconds": 216.3
+    "seconds": 93.1
   },
   "improved (clean features, 128-64 network)": {
     "f1": 0.9134773620940213,
     "auc": 0.970794451944077,
     "mae_celsius": 24.403731747296177,
     "rmse_celsius": 33.74906080779619,
-    "seconds": 254.3
+    "seconds": 50.0
+  },
+  "+ metallurgical priors + 5-seed ensemble": {
+    "f1": 0.9149883920812191,
+    "auc": 0.9737534349336737,
+    "mae_celsius": 22.788442856064933,
+    "rmse_celsius": 31.79921239879392,
+    "seconds": 351.2
   }
 }
