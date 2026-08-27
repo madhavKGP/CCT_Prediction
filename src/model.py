@@ -54,10 +54,18 @@ class MTLModel(nn.Module):
 
 
 class PhysicsInformedLoss(nn.Module):
-    """L_cls (phase existence) + lambda1 * L_reg (masked temperature MSE)
-    + lambda2 * L_phys (start-after-finish penalty, in scaled temperature
-    units -- see README for why this penalty is largely inert on this
-    dataset and turning metallurgy into input features works better)."""
+    """L_cls (phase existence) + lambda1 * L_reg (masked, confidence-weighted
+    temperature MSE) + lambda2 * L_phys (start-after-finish penalty, in
+    scaled temperature units -- see README for why this penalty is largely
+    inert on this dataset and turning metallurgy into input features works
+    better).
+
+    reg_confidence (optional, (batch, 4)) down-weights L_reg per phase per
+    row -- see src.data.add_regression_confidence for what it represents
+    and why. Passing None (the default) reproduces the original,
+    unweighted loss exactly. L_phys is left unweighted: it's about
+    internal start>finish consistency, not about how much to trust the
+    temperature reading itself."""
 
     def __init__(self, lambda1=1.0, lambda2=0.1, pos_weight=None):
         super().__init__()
@@ -65,7 +73,7 @@ class PhysicsInformedLoss(nn.Module):
         self.lambda2 = lambda2
         self.bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
 
-    def forward(self, output, y_phase, y_temp):
+    def forward(self, output, y_phase, y_temp, reg_confidence=None):
         logits = output[:, :N_PHASES]
         temps_hat = output[:, N_PHASES:]
 
@@ -77,7 +85,8 @@ class PhysicsInformedLoss(nn.Module):
             diff = (temps_hat[:, start_idx] - y_temp[:, start_idx]) ** 2 + (
                 temps_hat[:, end_idx] - y_temp[:, end_idx]
             ) ** 2
-            l_reg = l_reg + (y_phase[:, i] * diff).mean()
+            weight = y_phase[:, i] if reg_confidence is None else y_phase[:, i] * reg_confidence[:, i]
+            l_reg = l_reg + (weight * diff).mean()
 
             constraint = torch.clamp(temps_hat[:, end_idx] - temps_hat[:, start_idx], min=0)
             l_phys = l_phys + (y_phase[:, i] * constraint).mean()

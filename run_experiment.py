@@ -30,6 +30,10 @@ CONFIGS = {
     "+ metallurgical priors + 5-seed ensemble": dict(
         feature_cols=FEATURES_CLEAN_PLUS_PRIORS, hidden1=128, hidden2=64, seeds=(1, 2, 3, 4, 5)
     ),
+    "+ confidence-weighted regression (floor=0.4)": dict(
+        feature_cols=FEATURES_CLEAN_PLUS_PRIORS, hidden1=128, hidden2=64, seeds=(1, 2, 3, 4, 5),
+        weighted_regression=True,
+    ),
 }
 
 
