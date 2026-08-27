@@ -96,7 +96,7 @@ def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epo
 
 
 def fit_ensemble(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=157, seeds=(1, 2, 3, 4, 5),
-                  reg_confidence_train=None):
+                  reg_confidence_train=None, device=DEVICE):
     """Train the same config from several random initializations. Neural
     net training is stochastic (random init + shuffle order), so any one
     run lands in a slightly different, similarly-good spot; averaging
@@ -104,7 +104,7 @@ def fit_ensemble(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, 
     time, no new data required."""
     return [
         fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=epochs, seed=s,
-                  reg_confidence_train=reg_confidence_train)
+                  reg_confidence_train=reg_confidence_train, device=device)
         for s in seeds
     ]
 
@@ -177,7 +177,7 @@ def evaluate(y_phase_true, proba, y_temp_true_celsius, temps_pred_scaled, mean, 
 
 
 def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, seeds=(42,),
-                  weighted_regression=False):
+                  weighted_regression=False, device=DEVICE):
     """Alloy-grouped K-fold CV. Returns the out-of-fold metrics -- the
     honest estimate of how the model performs on alloys it has never
     seen, which is the real deployment scenario. Pass more than one seed
@@ -203,11 +203,11 @@ def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, see
 
         if len(seeds) == 1:
             model = fit_model(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs,
-                               seed=seeds[0], reg_confidence_train=conf_train)
+                               seed=seeds[0], reg_confidence_train=conf_train, device=device)
             proba, temps = model.predict_numpy(Xb)
         else:
             models = fit_ensemble(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs,
-                                   seeds=seeds, reg_confidence_train=conf_train)
+                                   seeds=seeds, reg_confidence_train=conf_train, device=device)
             proba, temps = predict_ensemble(models, Xb)
 
         oof_proba[val_idx] = proba

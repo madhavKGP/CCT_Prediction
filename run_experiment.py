@@ -16,6 +16,15 @@ import torch
 from src.data import FEATURES_CLEAN, FEATURES_CLEAN_PLUS_PRIORS, FEATURES_ORIGINAL, add_metallurgical_priors, load_raw
 from src.train import run_group_cv
 
+# Force CPU explicitly (passed through to every run_group_cv call below)
+# rather than relying on CUDA_VISIBLE_DEVICES, which this torch/Windows
+# build did not honor (torch.cuda.is_available() still returned True after
+# setting it). Measured: CPU (11.9s/fold) is actually faster than GPU
+# (27.6s/fold) for this model size, and the full 4-config run hung for
+# over an hour on GPU vs ~10min expected -- likely GPU contention with
+# other processes on this machine.
+CPU = torch.device("cpu")
+
 # A network this small is dominated by per-batch Python/dispatch overhead,
 # not FLOPs -- multiple threads fight over that overhead and end up slower.
 torch.set_num_threads(1)
@@ -45,7 +54,7 @@ def main():
     results = {}
     for name, cfg in CONFIGS.items():
         t0 = time.time()
-        metrics = run_group_cv(df, **cfg)
+        metrics = run_group_cv(df, device=CPU, **cfg)
         metrics["seconds"] = round(time.time() - t0, 1)
         results[name] = metrics
         print(
