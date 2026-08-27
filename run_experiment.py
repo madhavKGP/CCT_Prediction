@@ -1,0 +1,65 @@
+"""Compare the original pipeline against changes #1 (drop dead/redundant
+features) and #2 (bigger network), on the same honest, alloy-grouped 5-fold
+cross-validation -- no alloy's rows ever span both the training and
+validation side of a fold, so the reported numbers reflect performance on
+steels the model has never seen, not a leaky random split.
+
+Usage:
+    python run_experiment.py
+"""
+import json
+import time
+from pathlib import Path
+
+import torch
+
+from src.data import FEATURES_CLEAN, FEATURES_ORIGINAL, load_raw
+from src.train import run_group_cv
+
+# A network this small is dominated by per-batch Python/dispatch overhead,
+# not FLOPs -- multiple threads fight over that overhead and end up slower.
+torch.set_num_threads(1)
+
+CONFIGS = {
+    "baseline (original features, 64-32 network)": dict(
+        feature_cols=FEATURES_ORIGINAL, hidden1=64, hidden2=32
+    ),
+    "improved (clean features, 128-64 network)": dict(
+        feature_cols=FEATURES_CLEAN, hidden1=128, hidden2=64
+    ),
+}
+
+
+def main():
+    df = load_raw()
+    print(f"Loaded {len(df)} rows, {df['alloy'].nunique()} unique alloys.\n")
+
+    results = {}
+    for name, cfg in CONFIGS.items():
+        t0 = time.time()
+        metrics = run_group_cv(df, **cfg)
+        metrics["seconds"] = round(time.time() - t0, 1)
+        results[name] = metrics
+        print(
+            f"{name:<45s} "
+            f"F1={metrics['f1']:.3f}  AUC={metrics['auc']:.3f}  "
+            f"MAE={metrics['mae_celsius']:5.2f}C  RMSE={metrics['rmse_celsius']:5.2f}C  "
+            f"({metrics['seconds']}s)"
+        )
+
+    names = list(results)
+    mae_before, mae_after = results[names[0]]["mae_celsius"], results[names[1]]["mae_celsius"]
+    f1_before, f1_after = results[names[0]]["f1"], results[names[1]]["f1"]
+    print(
+        f"\nNet change: MAE {mae_before:.2f}C -> {mae_after:.2f}C "
+        f"({100 * (mae_after - mae_before) / mae_before:+.1f}%), "
+        f"F1 {f1_before:.3f} -> {f1_after:.3f}"
+    )
+
+    out_path = Path("reports") / "experiment_results.json"
+    out_path.write_text(json.dumps(results, indent=2))
+    print(f"\nSaved results to {out_path}")
+
+
+if __name__ == "__main__":
+    main()

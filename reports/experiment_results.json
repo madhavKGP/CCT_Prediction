@@ -1,0 +1,16 @@
+{
+  "baseline (original features, 64-32 network)": {
+    "f1": 0.9099389583499229,
+    "auc": 0.9715146909569138,
+    "mae_celsius": 25.412735070791864,
+    "rmse_celsius": 35.16997152310707,
+    "seconds": 216.3
+  },
+  "improved (clean features, 128-64 network)": {
+    "f1": 0.9134773620940213,
+    "auc": 0.970794451944077,
+    "mae_celsius": 24.403731747296177,
+    "rmse_celsius": 33.74906080779619,
+    "seconds": 254.3
+  }
+}

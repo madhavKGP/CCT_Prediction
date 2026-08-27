@@ -1,7 +1,11 @@
-# Data files
-Data/
-*.csv
-*.xlsx
+# Data (raw source + archived legacy variants) -- see src/data.py to regenerate
+data/
+
+# Trained model artifacts -- regenerate via run_experiment.py
+models/
+
+# Archived/superseded notebooks -- kept locally for reference, not tracked
+notebooks/
 
 # Jupyter
 .ipynb_checkpoints/
