@@ -100,8 +100,34 @@ Measured on the same honest alloy-grouped CV: MAE 25.41°C → 22.79°C
 (-10.3%), F1 0.910 → 0.915, AUC 0.972 → 0.974 — both classification and
 regression improved together, not a regression/classification trade-off.
 This confirms the earlier ad hoc scratch-test finding, now measured in the
-organized codebase. Note this whole training pipeline runs on CPU only
-(the installed PyTorch build has no CUDA support, and the laptop's GPU
-was never actually exercised) -- not a bottleneck at this model's size
-(a few thousand parameters), so not something to fix unless a much larger
-model is tried later.
+organized codebase.
+
+Per-phase breakdown revealed the average masks an uneven picture: Ferrite,
+Pearlite, and Martensite all improved on both classification and
+regression across every change. **Bainite did not** — its F1 slightly
+*regressed* (0.867 -> 0.858) even though its MAE improved (32.2C ->
+29.9C). Bainite is also the worst-performing phase in every configuration
+(F1 ~0.86 vs 0.92-0.95 for the others; MAE ~30-32C vs 19-25C for the
+others) and has the fewest positive examples (638, vs 589-811 for the
+others). Flagged for a deeper investigation (see the next entry).
+
+---
+
+**Installed a CUDA-enabled PyTorch build and wired src/ to use the GPU
+when available.**
+The user has an RTX 4060 (8GB, CUDA 13.2 driver); the installed PyTorch
+was the CPU-only build (`2.12.0+cpu`), so the GPU was never actually being
+used despite being present. Installed `torch 2.13.0+cu132` and added a
+`DEVICE` auto-detect in `src/model.py` (falls back to CPU if no GPU is
+visible), threaded through `fit_model`/`fit_ensemble`/`predict_numpy`.
+
+Benchmarked honestly before declaring this a win: one fold, 157 epochs,
+128/64 network — **26.0s on CPU vs 28.0s on GPU, essentially a wash** (GPU
+marginally slower). At this model's size (a few thousand parameters,
+batch size 32, ~30 batches/epoch) the per-batch overhead of moving data to
+the GPU and back outweighs the tiny amount of actual matrix-multiply work
+saved. The code is now GPU-capable and will use it automatically if this
+pipeline is later run with a much larger model, but don't expect it to
+speed up *this* one. `torchvision` reports a version mismatch after this
+install (it wants `torch==2.12.0`) — harmless, this project doesn't use
+`torchvision` anywhere.

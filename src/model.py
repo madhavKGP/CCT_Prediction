@@ -18,6 +18,14 @@ N_PHASES = 4
 N_TEMPS = 8
 PHASE_TEMP_PAIRS = [(0, 1), (2, 3), (4, 5), (6, 7)]
 
+# Auto-detect: use the GPU if this machine has a CUDA-enabled PyTorch build
+# and a visible GPU, otherwise fall back to CPU. Note: at this model's size
+# (a few thousand parameters, batch size 32) the GPU is not guaranteed to
+# be faster -- per-batch kernel-launch and host<->device transfer overhead
+# can outweigh the tiny amount of actual compute. See flow.md for the
+# measured comparison.
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 
 class MTLModel(nn.Module):
     def __init__(self, input_dim, hidden1=64, hidden2=32, dropout=0.3):
@@ -37,8 +45,9 @@ class MTLModel(nn.Module):
 
     def predict_numpy(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         self.eval()
+        device = next(self.parameters()).device
         with torch.no_grad():
-            out = self(torch.tensor(X)).numpy()
+            out = self(torch.tensor(X, device=device)).cpu().numpy()
         proba = 1 / (1 + np.exp(-out[:, :N_PHASES]))
         temps = out[:, N_PHASES:]
         return proba, temps

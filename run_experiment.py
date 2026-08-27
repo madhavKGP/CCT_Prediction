@@ -63,6 +63,19 @@ def main():
             f"F1 {base['f1']:.3f} -> {r['f1']:.3f}"
         )
 
+    print("\nPer-phase breakdown:")
+    phase_names = list(next(iter(results.values()))["per_phase"])
+    for phase in phase_names:
+        print(f"\n  {phase}:")
+        for name in names:
+            p = results[name]["per_phase"][phase]
+            mae_str = f"{p['mae_celsius']:5.2f}C" if p["mae_celsius"] is not None else "   n/a"
+            rmse_str = f"{p['rmse_celsius']:5.2f}C" if p["rmse_celsius"] is not None else "   n/a"
+            print(
+                f"    {name:<45s} F1={p['f1']:.3f}  AUC={p['auc']:.3f}  "
+                f"MAE={mae_str}  RMSE={rmse_str}  (n={p['n_present']})"
+            )
+
     out_path = Path("reports") / "experiment_results.json"
     out_path.write_text(json.dumps(results, indent=2))
     print(f"\nSaved results to {out_path}")

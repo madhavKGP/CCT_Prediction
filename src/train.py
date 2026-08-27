@@ -20,7 +20,7 @@ from sklearn.metrics import f1_score, roc_auc_score
 from sklearn.preprocessing import PowerTransformer, StandardScaler
 
 from .data import PHASE_TEMP_PAIRS, TEMP_COLS
-from .model import MTLModel, PhysicsInformedLoss
+from .model import DEVICE, MTLModel, PhysicsInformedLoss
 
 YEO_JOHNSON_FEATURES = ["Si", "P", "S"]
 LOG1P_FEATURES = ["Cr", "Mo", "Ni", "AI", "Bar diameter (air)"]
@@ -66,22 +66,26 @@ def class_pos_weight(y_phase_train):
 
 
 def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=157,
-              batch_size=32, lr=1e-3, weight_decay=1e-4, seed=42):
+              batch_size=32, lr=1e-3, weight_decay=1e-4, seed=42, device=DEVICE):
     torch.manual_seed(seed)
-    model = MTLModel(input_dim=X_train.shape[1], hidden1=hidden1, hidden2=hidden2)
-    criterion = PhysicsInformedLoss(pos_weight=class_pos_weight(y_phase_train))
+    model = MTLModel(input_dim=X_train.shape[1], hidden1=hidden1, hidden2=hidden2).to(device)
+    criterion = PhysicsInformedLoss(pos_weight=class_pos_weight(y_phase_train).to(device))
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
 
-    Xt = torch.tensor(X_train)
-    Pt = torch.tensor(y_phase_train)
-    Tt = torch.tensor(y_temp_train_scaled)
+    # Whole training set fits on the GPU at once at this dataset size (a
+    # few hundred rows x ~15 columns) -- moved once here rather than
+    # per-batch, so training doesn't pay a host<->device transfer on every
+    # one of the ~4700 mini-batches (157 epochs x ~30 batches) in a fit.
+    Xt = torch.tensor(X_train, device=device)
+    Pt = torch.tensor(y_phase_train, device=device)
+    Tt = torch.tensor(y_temp_train_scaled, device=device)
     n = len(Xt)
     n_batches = n // batch_size
     gen = torch.Generator().manual_seed(seed)
 
     model.train()
     for _ in range(epochs):
-        perm = torch.randperm(n, generator=gen)[: n_batches * batch_size].view(n_batches, batch_size)
+        perm = torch.randperm(n, generator=gen)[: n_batches * batch_size].view(n_batches, batch_size).to(device)
         for idx in perm:
             optimizer.zero_grad(set_to_none=True)
             loss = criterion(model(Xt[idx]), Pt[idx], Tt[idx])
@@ -116,20 +120,30 @@ def best_thresholds(y_true_phase, proba):
     return thresholds
 
 
+PHASE_NAMES = ["Ferrite", "Pearlite", "Bainite", "Martensite"]
+
+
 def evaluate(y_phase_true, proba, y_temp_true_celsius, temps_pred_scaled, mean, scale, thresholds):
     """F1/AUC per phase (classification) and masked MAE/RMSE in real
     degrees C per phase (regression, evaluated only where the phase
-    truly exists in ground truth)."""
+    truly exists in ground truth). Returns both the average across all 4
+    phases (top-level keys, for a one-line comparison) and the full
+    per-phase breakdown (under "per_phase", for seeing where a change
+    actually helped or hurt)."""
     temps_pred_celsius = temps_pred_scaled * scale + mean
 
     f1s, aucs, maes, rmses = [], [], [], []
+    per_phase = {}
     for i in range(4):
         pred = (proba[:, i] >= thresholds[i]).astype(int)
-        f1s.append(f1_score(y_phase_true[:, i], pred, zero_division=0))
-        aucs.append(roc_auc_score(y_phase_true[:, i], proba[:, i]))
+        f1 = f1_score(y_phase_true[:, i], pred, zero_division=0)
+        auc = roc_auc_score(y_phase_true[:, i], proba[:, i])
+        f1s.append(f1)
+        aucs.append(auc)
 
         mask = y_phase_true[:, i] == 1
         start_idx, end_idx = PHASE_TEMP_PAIRS[i]
+        mae = rmse = None
         if mask.sum():
             err = np.abs(
                 np.c_[
@@ -137,14 +151,25 @@ def evaluate(y_phase_true, proba, y_temp_true_celsius, temps_pred_scaled, mean, 
                     temps_pred_celsius[mask, end_idx] - y_temp_true_celsius[mask, end_idx],
                 ]
             )
-            maes.append(err.mean())
-            rmses.append(np.sqrt((err**2).mean()))
+            mae = float(err.mean())
+            rmse = float(np.sqrt((err**2).mean()))
+            maes.append(mae)
+            rmses.append(rmse)
+
+        per_phase[PHASE_NAMES[i]] = {
+            "f1": float(f1),
+            "auc": float(auc),
+            "mae_celsius": mae,
+            "rmse_celsius": rmse,
+            "n_present": int(mask.sum()),
+        }
 
     return {
         "f1": float(np.mean(f1s)),
         "auc": float(np.mean(aucs)),
         "mae_celsius": float(np.mean(maes)),
         "rmse_celsius": float(np.mean(rmses)),
+        "per_phase": per_phase,
     }
 
 
