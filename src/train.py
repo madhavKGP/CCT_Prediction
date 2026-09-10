@@ -66,10 +66,18 @@ def class_pos_weight(y_phase_train):
 
 
 def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=157,
-              batch_size=32, lr=1e-3, weight_decay=1e-4, seed=42, device=DEVICE, reg_confidence_train=None):
+              batch_size=32, lr=1e-3, weight_decay=1e-4, seed=42, device=DEVICE,
+              physics_lambda=0.1, target_mean=None, target_scale=None):
     torch.manual_seed(seed)
     model = MTLModel(input_dim=X_train.shape[1], hidden1=hidden1, hidden2=hidden2).to(device)
-    criterion = PhysicsInformedLoss(pos_weight=class_pos_weight(y_phase_train).to(device))
+    mean_tensor = torch.tensor(target_mean, dtype=torch.float32, device=device) if target_mean is not None else None
+    scale_tensor = torch.tensor(target_scale, dtype=torch.float32, device=device) if target_scale is not None else None
+    criterion = PhysicsInformedLoss(
+        pos_weight=class_pos_weight(y_phase_train).to(device),
+        lambda2=physics_lambda,
+        target_mean=mean_tensor,
+        target_scale=scale_tensor,
+    )
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
 
     # Whole training set fits on the GPU at once at this dataset size (a
@@ -79,7 +87,6 @@ def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epo
     Xt = torch.tensor(X_train, device=device)
     Pt = torch.tensor(y_phase_train, device=device)
     Tt = torch.tensor(y_temp_train_scaled, device=device)
-    Ct = None if reg_confidence_train is None else torch.tensor(reg_confidence_train, device=device)
     n = len(Xt)
     n_batches = n // batch_size
     gen = torch.Generator().manual_seed(seed)
@@ -89,14 +96,14 @@ def fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epo
         perm = torch.randperm(n, generator=gen)[: n_batches * batch_size].view(n_batches, batch_size).to(device)
         for idx in perm:
             optimizer.zero_grad(set_to_none=True)
-            loss = criterion(model(Xt[idx]), Pt[idx], Tt[idx], None if Ct is None else Ct[idx])
+            loss = criterion(model(Xt[idx]), Pt[idx], Tt[idx])
             loss.backward()
             optimizer.step()
     return model
 
 
 def fit_ensemble(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=157, seeds=(1, 2, 3, 4, 5),
-                  reg_confidence_train=None, device=DEVICE):
+                  device=DEVICE):
     """Train the same config from several random initializations. Neural
     net training is stochastic (random init + shuffle order), so any one
     run lands in a slightly different, similarly-good spot; averaging
@@ -104,7 +111,7 @@ def fit_ensemble(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, 
     time, no new data required."""
     return [
         fit_model(X_train, y_phase_train, y_temp_train_scaled, hidden1, hidden2, epochs=epochs, seed=s,
-                  reg_confidence_train=reg_confidence_train, device=device)
+                  device=device)
         for s in seeds
     ]
 
@@ -176,22 +183,15 @@ def evaluate(y_phase_true, proba, y_temp_true_celsius, temps_pred_scaled, mean, 
     }
 
 
-def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, seeds=(42,),
-                  weighted_regression=False, device=DEVICE):
+def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, seeds=(42,), device=DEVICE,
+                 physics_lambda=0.1, physical_ordering=False):
     """Alloy-grouped K-fold CV. Returns the out-of-fold metrics -- the
     honest estimate of how the model performs on alloys it has never
     seen, which is the real deployment scenario. Pass more than one seed
-    to average an ensemble within each fold (see fit_ensemble).
-
-    weighted_regression=True down-weights each row's contribution to the
-    regression loss by src.data.add_regression_confidence -- see there for
-    what it represents. It never zeroes a row out (floor=0.4 by default),
-    and doesn't touch classification (phase presence) at all, only how
-    much a temperature reading is trusted during training."""
-    from .data import add_regression_confidence, group_kfold, to_arrays, to_confidence_array
+    to average an ensemble within each fold (see fit_ensemble)."""
+    from .data import group_kfold, to_arrays
 
     X, y_phase, y_temp, groups = to_arrays(df, feature_cols)
-    reg_confidence = to_confidence_array(add_regression_confidence(df)) if weighted_regression else None
     oof_proba = np.zeros((len(X), 4))
     oof_temps = np.zeros((len(X), 8))
     mean = scale = None
@@ -199,15 +199,16 @@ def run_group_cv(df, feature_cols, hidden1, hidden2, epochs=157, n_splits=5, see
     for train_idx, val_idx in group_kfold(df, n_splits):
         Xa, Xb = transform_features(X[train_idx], X[val_idx], feature_cols)
         y_temp_train_scaled, _, mean, scale = scale_targets(y_temp[train_idx], y_temp[val_idx])
-        conf_train = None if reg_confidence is None else reg_confidence[train_idx]
 
         if len(seeds) == 1:
             model = fit_model(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs,
-                               seed=seeds[0], reg_confidence_train=conf_train, device=device)
+                               seed=seeds[0], device=device, physics_lambda=physics_lambda,
+                               target_mean=mean if physical_ordering else None,
+                               target_scale=scale if physical_ordering else None)
             proba, temps = model.predict_numpy(Xb)
         else:
             models = fit_ensemble(Xa, y_phase[train_idx], y_temp_train_scaled, hidden1, hidden2, epochs=epochs,
-                                   seeds=seeds, reg_confidence_train=conf_train, device=device)
+                                   seeds=seeds, device=device)
             proba, temps = predict_ensemble(models, Xb)
 
         oof_proba[val_idx] = proba

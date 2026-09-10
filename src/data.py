@@ -77,51 +77,6 @@ def add_metallurgical_priors(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-REGRESSION_CONFIDENCE_FLOOR = 0.4
-REGRESSION_CONFIDENCE_FULL_AT = 8
-
-
-def add_regression_confidence(df: pd.DataFrame, floor: float = REGRESSION_CONFIDENCE_FLOOR,
-                               full_at: int = REGRESSION_CONFIDENCE_FULL_AT) -> pd.DataFrame:
-    """Per-row, per-phase confidence weight for the regression loss, based
-    on how many diameters within that alloy the phase is present at (its
-    "window width" -- see decision.md's bainite investigation).
-
-    A phase's start/finish temperature is read off only a handful of
-    points on the original CCT diagram when its window is narrow (as few
-    as 2-3 diameters for ~21% of bainite's alloys), and that's exactly
-    where the curve is measurably noisiest (~4-5x jaggier for bainite than
-    for the other phases, even after controlling for window width). This
-    down-weights those rows in the regression loss rather than dropping
-    them -- every row keeps at least `floor` (default 0.4) of full weight,
-    so the sparsest reading still contributes, just less confidently than
-    a well-sampled one. Window width is computed from an alloy's own 14
-    rows only, so this is safe to compute before any train/val split (no
-    leakage across alloys or folds).
-
-    Applies uniformly to all 4 phases (not bainite-specific) since the
-    "narrow window -> noisier curve" pattern held, more weakly, for every
-    phase -- singling out bainite alone would have been an ad hoc special
-    case for a general effect.
-    """
-    df = df.copy()
-    for phase, col in zip(["f", "p", "b", "m"], ["Fs", "Ps", "Bs", "Ms"]):
-        present = (df[col] != 0).astype(int)
-        window = present.groupby(df["alloy"]).transform("sum")
-        confidence = floor + (1 - floor) * np.minimum(window / full_at, 1.0)
-        df[f"conf_{phase}"] = np.where(present == 1, confidence, 1.0)  # irrelevant where absent; kept at 1.0
-    return df
-
-
-CONFIDENCE_COLS = ["conf_f", "conf_p", "conf_b", "conf_m"]
-
-
-def to_confidence_array(df: pd.DataFrame) -> np.ndarray:
-    """(N, 4) regression-confidence weights, aligned with PHASE_COLS order.
-    Call add_regression_confidence(df) first."""
-    return df[CONFIDENCE_COLS].values.astype(np.float32)
-
-
 def group_train_test_split(df: pd.DataFrame, test_size: float = 0.2, seed: int = 42):
     """Alloy-grouped holdout split: no alloy appears in both halves."""
     splitter = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)

@@ -54,28 +54,28 @@ class MTLModel(nn.Module):
 
 
 class PhysicsInformedLoss(nn.Module):
-    """L_cls (phase existence) + lambda1 * L_reg (masked, confidence-weighted
-    temperature MSE) + lambda2 * L_phys (start-after-finish penalty, in
-    scaled temperature units -- see README for why this penalty is largely
-    inert on this dataset and turning metallurgy into input features works
-    better).
+    """Multi-task loss with an optional start-before-finish constraint.
 
-    reg_confidence (optional, (batch, 4)) down-weights L_reg per phase per
-    row -- see src.data.add_regression_confidence for what it represents
-    and why. Passing None (the default) reproduces the original,
-    unweighted loss exactly. L_phys is left unweighted: it's about
-    internal start>finish consistency, not about how much to trust the
-    temperature reading itself."""
+    The physical ordering penalty is evaluated in Celsius when target
+    scaler statistics are supplied. This matters because every temperature
+    column has a different mean and standard deviation.
+    """
 
-    def __init__(self, lambda1=1.0, lambda2=0.1, pos_weight=None):
+    def __init__(self, lambda1=1.0, lambda2=0.1, pos_weight=None, target_mean=None, target_scale=None):
         super().__init__()
         self.lambda1 = lambda1
         self.lambda2 = lambda2
         self.bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+        self.target_mean = target_mean
+        self.target_scale = target_scale
 
-    def forward(self, output, y_phase, y_temp, reg_confidence=None):
+    def forward(self, output, y_phase, y_temp):
         logits = output[:, :N_PHASES]
         temps_hat = output[:, N_PHASES:]
+        if self.target_mean is not None and self.target_scale is not None:
+            temps_for_physics = temps_hat * self.target_scale + self.target_mean
+        else:
+            temps_for_physics = temps_hat
 
         l_cls = self.bce(logits, y_phase)
 
@@ -85,10 +85,12 @@ class PhysicsInformedLoss(nn.Module):
             diff = (temps_hat[:, start_idx] - y_temp[:, start_idx]) ** 2 + (
                 temps_hat[:, end_idx] - y_temp[:, end_idx]
             ) ** 2
-            weight = y_phase[:, i] if reg_confidence is None else y_phase[:, i] * reg_confidence[:, i]
-            l_reg = l_reg + (weight * diff).mean()
+            l_reg = l_reg + (y_phase[:, i] * diff).mean()
 
-            constraint = torch.clamp(temps_hat[:, end_idx] - temps_hat[:, start_idx], min=0)
-            l_phys = l_phys + (y_phase[:, i] * constraint).mean()
+            constraint = torch.relu(temps_for_physics[:, end_idx] - temps_for_physics[:, start_idx])
+            # Normalize Celsius violations so one temperature pair does not
+            # dominate solely because it has a larger numeric range.
+            scale = self.target_scale[start_idx] if self.target_scale is not None else 1.0
+            l_phys = l_phys + (y_phase[:, i] * constraint / scale).mean()
 
         return l_cls + self.lambda1 * l_reg + self.lambda2 * l_phys
