@@ -1,0 +1,14 @@
+{
+  "assumptions": {
+    "geometry": "long cylinder, radial 1-D conduction",
+    "boundary": "convection plus surface radiation",
+    "properties": {
+      "k_W_mK": 30.0,
+      "rho_kg_m3": 7850.0,
+      "cp_J_kgK": 600.0,
+      "h_W_m2K": 50.0,
+      "emissivity": 0.8
+    }
+  },
+  "validation": "No empirical cooling column is used. The output is a physically simulated rate and must be judged by downstream grouped-CV performance."
+}

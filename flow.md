@@ -27,6 +27,18 @@ src/data.py :: FEATURES_ORIGINAL | FEATURES_CLEAN | FEATURES_CLEAN_PLUS_PRIORS
     CLEAN_PLUS_PRIORS = CLEAN + the 5 metallurgical-prior columns above
         |
         v
+experiments/cooling_rate/heat_transfer_cooling.py  [retained experiment]
+    independent physical cooling features, without reading log_cooling:
+    - long-cylinder radial heat equation with convection + radiation
+    - lumped-capacitance branch when Bi < 0.1
+    - explicit finite-volume branch otherwise
+    - rates over 800-700 C, 700-500 C, and 800-500 C
+    - diffusion feature alpha / R^2
+    The quick grouped diagnostic showed overall MAE 43.68 C -> 40.27 C and
+    Bainite MAE 50.42 C -> 46.19 C. This remains an isolated experiment,
+    not a default production feature set; see its README for the derivation.
+        |
+        v
 src/data.py :: group_kfold() / group_train_test_split()
     GroupKFold / GroupShuffleSplit on the alloy id
     -> no alloy's rows ever appear on both sides of a split

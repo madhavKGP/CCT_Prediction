@@ -113,6 +113,27 @@ others). Flagged for a deeper investigation (see the next entry).
 
 ---
 
+**Retain the independent 1-D heat-transfer cooling experiment.**
+The empirical `log_cooling` feature is deliberately excluded from the
+calculation. `experiments/cooling_rate/heat_transfer_cooling.py` models each
+bar as a long cylinder with radial conduction, surface convection, and
+surface radiation. Thermally thin bars (`Bi < 0.1`) use lumped capacitance;
+thicker bars use an explicit radial finite-volume solution. It produces
+centre cooling rates over 800-700 C, 700-500 C, and 800-500 C, plus the
+diffusion feature `alpha / R^2`.
+
+The quick two-fold, 20-epoch grouped diagnostic compared a model without the
+empirical cooling feature against the same model with these four independent
+features. Overall MAE improved from **43.68 C to 40.27 C**; Bainite MAE
+improved from **50.42 C to 46.19 C**; Bainite F1 improved from **0.645 to
+0.746**. This is promising but not definitive because the diagnostic uses
+fewer folds and epochs than the production benchmark. Keep the experiment
+separate until a full five-fold run confirms the gain. The derivation,
+assumptions, and limitations are documented in
+`experiments/cooling_rate/README.md`.
+
+---
+
 **Installed a CUDA-enabled PyTorch build and wired src/ to use the GPU
 when available.**
 The user has an RTX 4060 (8GB, CUDA 13.2 driver); the installed PyTorch
@@ -131,3 +152,38 @@ pipeline is later run with a much larger model, but don't expect it to
 speed up *this* one. `torchvision` reports a version mismatch after this
 install (it wants `torch==2.12.0`) — harmless, this project doesn't use
 `torchvision` anywhere.
+
+---
+
+**Downloaded and assessed the free 1951 US Steel "Atlas of Isothermal
+Transformation Diagrams" (archive.org, Public Domain) as a candidate to
+grow the dataset -- verdict: not usable, wrong diagram type.**
+Researched free sources for more CCT data (the model is trained on only
+105 alloys from one literature source). The only genuinely free, Public
+Domain item found was this 1951 atlas -- a second archive.org item that
+claimed to cover both isothermal and continuous-cooling diagrams turned
+out to be access-restricted (controlled digital lending) on closer check,
+not actually bulk-downloadable.
+
+Downloaded the atlas's OCR text (139 KB) and text-layer PDF (8.8 MB) into
+`data/external/atlas_1951_us_steel/` (kept separate from `data/raw/` --
+never merged into the trained-on dataset) and read through it. Its own
+introduction settles the question: "This type of diagram... constitutes
+the so-called isothermal transformation diagram (I-T diagram, TTT diagram,
+or S-curve)... shows the time required for austenite to begin to
+transform... at any constant temperature." That's **TTT** (time at a held
+constant temperature) -- a different independent variable from our
+dataset's **CCT** basis (`Bar diameter (air)` / `log_cooling`, i.e.
+temperature reached during *continuous* cooling at a given rate). Also
+covers only ~87 distinct compositions with simpler element sets (e.g.
+`C-0.89% Mn-0.29%` for one entry) than our 9-element schema.
+
+Not usable as direct additional rows. Would require converting isothermal
+curves to continuous-cooling equivalents (e.g. via the Scheil additivity
+rule) to produce anything schema-comparable -- a real modeling task with
+its own approximation error, not a data-entry task, and a separate
+decision from "grow the dataset" if ever pursued. Left the downloaded
+files in `data/external/` rather than deleting them, in case they're
+useful later for something other than direct row augmentation (e.g. cross-
+checking the metallurgical-prior formulas' constants against a primary
+source). No merge into `data/raw/cct_data.xlsx` was made.
